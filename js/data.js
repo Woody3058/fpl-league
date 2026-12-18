@@ -1,58 +1,35 @@
 
 const appData = {season: null, players: [], scores: [], competitionPeriods: []};
 
-// =============== GET DATA FROM THE SUPABASE TABLES ===============
+// =============== GET DATA FROM THE FPL LEAGUE API ===============
 
 async function loadSeasonData() {
 
     console.log("data.js: loadSeasonData Called");
 
-    appData.season = await getActiveSeason();
+    const activeSeason = await getActiveSeason();
+    const data = await apiGet(
+        `/seasons/${activeSeason.id}/data?active_only=true`
+    );
 
-    const [players, scores, competitionPeriods] = await Promise.all([
-            getSeasonPlayers(appData.season.id),
-            getSeasonScores(appData.season.id),
-            getCompetitionPeriods(appData.season.id)
-        ]);
+    const season = mapSeason(data.season);
+    const players = mapSeasonPlayers(data.players);
+    const scores = mapSeasonScores(data.scores);
+    const competitionPeriods = mapCompetitionPeriods(data.periods);
 
-    appData.players = players;
-    appData.scores = scores;
-    appData.competitionPeriods = competitionPeriods;
+    Object.assign(appData, {season, players, scores, competitionPeriods});
 
     console.log("Application data loaded:");
 }
+
 
 async function getActiveSeason() {
 
     console.log("data.js: getActiveSeason Called");
 
-    const {data, error} =
-        await supabaseClient
-            .from("seasons")
-            .select("*")
-            .eq("active", true)
-            .single();
+    const data = await apiGet("/seasons/active");
 
-    if (error) {
-        console.error(
-            "Error loading active season:",
-            error
-        );
-        throw error;
-    }
-
-    return {
-        id:
-            data.id, seasonCode:
-            data.season_code,
-        name:
-            data.name, totalGameweeks:
-            data.total_gameweeks,
-        currentGameweek:
-            data.current_gameweek,
-        active:
-            data.active
-    };
+    return mapSeason(data);
 
 }
 
@@ -60,201 +37,174 @@ async function getSeasonPlayers(seasonId) {
 
     console.log("data.js: getSeasonPlayers Called");
 
-    const {data, error} =
-        await supabaseClient
-            .from("season_players")
-            .select(`
-                player_id,
-                fpl_entry_id,
-                fpl_team_name,
-                players (id, name)
-            `)
-            .eq("season_id", seasonId)
-            .eq("active", true)
-            .order("display_order");
-
-    if (error) {
-        console.error("Error loading season players:", error);
-        throw error;
-    }
-
-    return data.map(row => ({
-            id:
-                row.player_id,
-            name:
-                row.players.name,
-            fplEntryId:
-                row.fpl_entry_id,
-            fplTeamName:
-                row.fpl_team_name
-        })
+    const data = await apiGet(
+        `/seasons/${seasonId}/players?active_only=true`
     );
+
+    return mapSeasonPlayers(data);
+
 }
 
 async function getSeasonScores(seasonId) {
 
     console.log("data.js: getSeasonScores Called");
 
-    const {data, error} =
-        await supabaseClient
-            .from("gameweek_scores")
-            .select("*")
-            .eq("season_id", seasonId);
-
-    if (error) {
-        console.error("Error loading season scores:", error);
-        throw error;
-    }
-
-    return data.map(row => ({
-            playerId: row.player_id,
-            gameweek: row.gameweek,
-            fplPoints: Number(row.fpl_points) || 0,
-            transferCost: Number(row.transfer_cost) || 0,
-            adjustment: Number(row.adjustment) || 0,
-            points: (Number(row.fpl_points) || 0) + (Number(row.adjustment) || 0),
-            note: row.note,
-            captainName: row.captain_name,
-            captainPoints: row.captain_points !== null ? Number(row.captain_points) : null,
-            captainMultiplier: row.captain_multiplier !== null ? Number(row.captain_multiplier) : null
-        })
+    const data = await apiGet(
+        `/seasons/${seasonId}/scores`
     );
+
+    return mapSeasonScores(data);
+
 }
 
 async function getCompetitionPeriods(seasonId) {
 
     console.log("data.js: getCompetitionPeriods Called");
 
-    const {data, error} =
-        await supabaseClient
-            .from("competition_periods")
-            .select("*")
-            .eq("season_id", seasonId)
-            .order("period_number");
-
-    if (error) {
-        console.error("Error loading competition periods:", error);
-        throw error;
-    }
-
-    return data.map(row => ({
-            id:
-                row.period_number,
-            name:
-                row.name,
-            start:
-                row.start_gameweek,
-            end:
-                row.end_gameweek
-        })
+    const data = await apiGet(
+        `/seasons/${seasonId}/periods`
     );
+
+    return mapCompetitionPeriods(data);
+
 }
 
 async function getSeasons() {
 
     console.log("data.js: getSeasons Called");
 
-    const {data, error} =
-        await supabaseClient
-            .from("seasons")
-            .select(`
-                id,
-                season_code,
-                name,
-                total_gameweeks,
-                current_gameweek,
-                active
-            `)
-            .order("season_code", {ascending: false}
-            );
+    const data = await apiGet("/seasons");
 
-    if (error) {
-        console.error("Error loading seasons:", error);
-        throw error;
-    }
+    return data
+        .sort((a, b) =>
+            b.season_code.localeCompare(a.season_code)
+        )
+        .map(mapSeason);
 
-    return data.map(row => ({
-            id:
-                row.id,
-            seasonCode:
-                row.season_code,
-            name:
-                row.name,
-            totalGameweeks:
-                row.total_gameweeks,
-            currentGameweek:
-                row.current_gameweek,
-            active:
-                row.active
-        })
-    );
 }
 
 async function getHistoricalPeriodScores(seasonId) {
 
     console.log("data.js: getHistoricalPeriodScores Called");
 
-    const {data, error} =
-        await supabaseClient
-            .from("period_scores")
-            .select(`
-                period,
-                period_total,
-                player_id,
-                players (
-                    id,
-                    name
-                )
-            `)
-            .eq("season_id", seasonId)
-            .order("period");
-
-    if (error) {
-        console.error("Error loading historical period scores:", error);
-        throw error;
-    }
-
-    return data.map(row => ({
-            period:
-                row.period,
-            periodTotal:
-                Number(row.period_total) || 0,
-            playerId:
-                row.player_id,
-            playerName:
-                row.players?.name ??
-                "Unknown"
-        })
+    const data = await apiGet(
+        `/seasons/${seasonId}/period-scores`
     );
+
+    return mapHistoricalPeriodScores(data);
+
 }
 
 async function getSeasonPrizes(seasonId) {
 
     console.log("data.js: getSeasonPrizes Called");
 
-    const {data, error} =
-        await supabaseClient
-            .from("season_prize_settings")
-            .select(`
-                entry_fee,
-                overall_percent,
-                period_percent,
-                highest_gameweek_percent,
-                captain_percent
-            `)
-            .eq("season_id", seasonId)
-            .single();
+    const data = await apiGet(
+        `/seasons/${seasonId}/prizes`
+    );
 
-    if (error) {
-        console.error("Error loading season Prizes:", error);
-        throw error;
+    return mapSeasonPrizes(data, seasonId);
+
+}
+
+// =============== API DATA MAPPING ===============
+
+function mapSeason(data) {
+
+    return {
+        id: data.id,
+        seasonCode: data.season_code,
+        name: data.name,
+        totalGameweeks: data.total_gameweeks,
+        currentGameweek: data.current_gameweek,
+        active: data.active,
+        maxPlayers: data.max_players
+    };
+
+}
+
+function mapSeasonPlayers(data) {
+
+    return data
+        .sort((a, b) =>
+            (a.display_order ?? Infinity) -
+            (b.display_order ?? Infinity)
+        )
+        .map(row => ({
+            id: row.player_id,
+            name: row.name,
+            fplEntryId: row.fpl_entry_id,
+            fplTeamName: row.fpl_team_name
+        }));
+
+}
+
+function mapSeasonScores(data) {
+
+    return data.map(row => ({
+        playerId: row.player_id,
+        gameweek: row.gameweek,
+        fplPoints: Number(row.fpl_points) || 0,
+        transferCost: Number(row.transfer_cost) || 0,
+        adjustment: Number(row.adjustment) || 0,
+        points: (Number(row.fpl_points) || 0) +
+                (Number(row.adjustment) || 0),
+        note: row.note,
+        captainName: row.captain_name,
+        captainPoints: row.captain_points !== null
+            ? Number(row.captain_points)
+            : null,
+        captainMultiplier: row.captain_multiplier !== null
+            ? Number(row.captain_multiplier)
+            : null
+    }));
+
+}
+
+function mapCompetitionPeriods(data) {
+
+    return data
+        .sort((a, b) =>
+            a.period_number - b.period_number
+        )
+        .map(row => ({
+            id: row.period_number,
+            name: row.name,
+            start: row.start_gameweek,
+            end: row.end_gameweek
+        }));
+
+}
+
+function mapHistoricalPeriodScores(data) {
+
+    return data
+        .sort((a, b) => a.period - b.period)
+        .map(row => ({
+            period: row.period,
+            periodTotal: Number(row.period_total) || 0,
+            playerId: row.player_id,
+            playerName: row.player_name ?? "Unknown"
+        }));
+
+}
+
+function mapSeasonPrizes(data, seasonId) {
+
+    if (data === null) {
+
+        throw new Error(
+            `No prize settings configured for season ${seasonId}`
+        );
+
     }
 
     return {
-        entryFee: data.entry_fee,
-        overallPercent: data.overall_percent,
-        periodPercent: data.period_percent,
-        highestGameweekPercent: data.highest_gameweek_percent,
-        captainPercent: data.captain_percent
+        entryFee: Number(data.entry_fee),
+        overallPercent: Number(data.overall_percent),
+        periodPercent: Number(data.period_percent),
+        highestGameweekPercent: Number(data.highest_gameweek_percent),
+        captainPercent: Number(data.captain_percent)
     };
+
 }
