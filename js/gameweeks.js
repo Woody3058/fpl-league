@@ -1,5 +1,10 @@
 
-const gameweekPageData = {season: null, players: [], scores: []};
+const gameweekPageData = {
+    season: null,
+    players: [],
+    scores: [],
+    chips: []
+};
 
 // =========================== STARTUP ===========================
 
@@ -9,9 +14,14 @@ async function startupGameweeks() {
     console.log("gameweeks.js: startupGameweeks Called");
 
     try {
-        gameweekPageData.season = await getActiveSeason();
-        gameweekPageData.players = await getSeasonPlayers(gameweekPageData.season.id);
-        gameweekPageData.scores = await getSeasonScores(gameweekPageData.season.id);
+        await loadSeasonData();
+
+        Object.assign(gameweekPageData, {
+            season: appData.season,
+            players: appData.players,
+            scores: appData.scores,
+            chips: appData.chips
+        });
 
         document.getElementById("gameweekSeasonTitle").textContent = gameweekPageData.season.name;
 
@@ -68,7 +78,15 @@ function renderGameweekSummary(gameweek) {
 
     document.getElementById("gameweekSelectedNumber").textContent = `GW${gameweek}`;
 
-    const currentScores = gameweekPageData.scores.filter(score => score.gameweek === gameweek);
+    const activePlayerIds = new Set(
+        gameweekPageData.players.map(player => player.id)
+    );
+
+    const currentScores = gameweekPageData.scores.filter(
+        score =>
+            score.gameweek === gameweek &&
+            activePlayerIds.has(score.playerId)
+    );
 
     renderGameweekTopScorer(currentScores);
     renderGameweekBestCaptain(currentScores);
@@ -92,8 +110,13 @@ function renderGameweekTopScorer(scores) {
         return;
     }
 
-    const highestPoints = Math.max(...scores.map(score => score.points));
-    const leaders = scores.filter(score => score.points === highestPoints);
+    const highestPoints = Math.max(
+        ...scores.map(score => score.leaguePoints)
+    );
+
+    const leaders = scores.filter(
+        score => score.leaguePoints === highestPoints
+    );
 
     const names = leaders.map(score => {
                 const player = gameweekPageData.players.find(
@@ -117,50 +140,61 @@ function renderGameweekBestCaptain(scores) {
 
     console.log("gameweeks.js: renderGameweekBestCaptain Called");
 
-    const nameElement = document.getElementById("gameweekBestCaptain");
-    const detailsElement = document.getElementById("gameweekBestCaptainDetails");
+    const nameElement = document.getElementById(
+        "gameweekBestCaptain"
+    );
 
-    const validScores = scores.filter(score =>
-                score.captainPoints !== null &&
-                score.captainMultiplier !== null &&
-                score.captainMultiplier !== 3
-        );
+    const detailsElement = document.getElementById(
+        "gameweekBestCaptainDetails"
+    );
 
-    if (validScores.length === 0) {
+    const result = getGameweekCaptainLeaders(
+        gameweekPageData.players,
+        scores
+    );
+
+    if (result.groups.length === 0) {
+
         nameElement.textContent = "—";
         detailsElement.textContent = "No captain data";
-        return;
-    }
 
-    const highestCaptainPoints = Math.max(...validScores.map(score => score.captainPoints));
-    const leaders = validScores.filter(score => score.captainPoints === highestCaptainPoints);
+        return;
+
+    }
 
     nameElement.innerHTML = "";
 
-    leaders.forEach(score => {
-        const player = gameweekPageData.players.find(player => player.id === score.playerId);
-        const playerName = player?.name ?? "Unknown";
+    result.groups.forEach(group => {
 
-        const playerBlock = document.createElement("div");
-        playerBlock.className = "gameweeks-captain-leader";
+        const captainBlock = document.createElement("div");
 
-        const playerNameElement = document.createElement("div");
-        playerNameElement.className = "gameweeks-captain-leader-name";
-        playerNameElement.textContent = playerName;
+        captainBlock.className = "gameweeks-captain-leader";
 
-        const playerDetailsElement = document.createElement("div");
-        playerDetailsElement.className = "gameweeks-captain-leader-details";
-        playerDetailsElement.textContent =
-            `${score.captainName ?? "Captain"} · ` +
-            `${score.captainPoints} pts`;
+        const captainHeading = document.createElement("div");
 
-        playerBlock.appendChild(playerNameElement);
-        playerBlock.appendChild(playerDetailsElement);
+        captainHeading.className =
+            "gameweeks-captain-leader-name";
 
-        nameElement.appendChild(playerBlock);
+        captainHeading.textContent =
+            `${group.captainName} · ${group.captainPoints} pts`;
+
+        const playerNames = document.createElement("div");
+
+        playerNames.className =
+            "gameweeks-captain-leader-details";
+
+        playerNames.textContent =
+            group.playerNames.join(", ");
+
+        captainBlock.appendChild(captainHeading);
+        captainBlock.appendChild(playerNames);
+
+        nameElement.appendChild(captainBlock);
+
     });
 
     detailsElement.textContent = "";
+
 }
 
 // ==========================================
@@ -173,130 +207,231 @@ function renderGameweekResults(gameweek, scores) {
 
     const tbody = document.querySelector("#gameweekResultsTable tbody");
 
-    if (!tbody)
+    if (!tbody) {
         return;
+    }
 
     tbody.innerHTML = "";
 
-    // ==========================================
-    // OVERALL STANDINGS
-    // ==========================================
-
     const overallStandings = getOverallStandingsAtGameweek(gameweek);
-    const previousStandings = gameweek > 1 ? getOverallStandingsAtGameweek(gameweek - 1) : null;
 
-    // ==========================================
-    // BUILD ROWS
-    // ==========================================
+    const previousStandings = gameweek > 1
+        ? getOverallStandingsAtGameweek(gameweek - 1)
+        : null;
 
     const rows = gameweekPageData.players.map(player => {
-        const score = scores.find(item => item.playerId === player.id);
-        const overall = overallStandings.find(item => item.playerId === player.id);
-        const movementData = getPlayerMovement(player.id, overallStandings, previousStandings);
+
+        const score = scores.find(
+            item => item.playerId === player.id
+        ) ?? null;
+
+        const overall = overallStandings.find(
+            item => item.playerId === player.id
+        );
+
+        const movementData = getPlayerMovement(
+            player.id,
+            overallStandings,
+            previousStandings
+        );
+
+        const chip = gameweekPageData.chips.find(
+            item =>
+                item.playerId === player.id &&
+                item.gameweek === gameweek
+        );
 
         return {
-            playerId: player.id,
             playerName: player.name,
-            gameweekPoints: Number(score?.points) || 0,
-            overallPoints: Number(overall?.totalPoints) || 0,
+            score,
+            overallPoints: overall?.totalPoints ?? 0,
             overallPosition: overall?.position ?? null,
-            movement: movementData.movement,
-            captainName: score?.captainName ?? null,
-            captainPoints: score?.captainPoints ?? null,
-            captainMultiplier: score?.captainMultiplier ?? null
+            movement: score ? movementData.movement : null,
+            chip: chip?.chip ?? null
         };
+
     });
 
-    // ==========================================
-    // SORT BY GAMEWEEK SCORE
-    // ==========================================
-
-    rows.sort((a, b) => {
-            if (b.gameweekPoints !==  a.gameweekPoints) {
-                return (
-                    b.gameweekPoints -
-                    a.gameweekPoints
-                );
-            }
-            return (
-                a.playerName.localeCompare(b.playerName)
-            );
-        }
+    const hasAdjustments = rows.some(
+        row => row.score && row.score.adjustment !== 0
     );
 
-    // ==========================================
-    // GAMEWEEK RESULT POSITIONS
-    // ==========================================
+    document.getElementById("gameweekAdjustmentHeading")
+        .hidden = !hasAdjustments;
+
+    document.getElementById("gameweekLeagueHeading")
+        .hidden = !hasAdjustments;
+
+    // Rank scored players first. Missing scores remain unranked.
+
+    rows.sort((a, b) => {
+
+        if (a.score === null && b.score !== null) {
+            return 1;
+        }
+
+        if (a.score !== null && b.score === null) {
+            return -1;
+        }
+
+        if (a.score && b.score) {
+
+            const difference =
+                b.score.leaguePoints - a.score.leaguePoints;
+
+            if (difference !== 0) {
+                return difference;
+            }
+        }
+
+        return a.playerName.localeCompare(b.playerName);
+
+    });
 
     let previousPoints = null;
     let previousPosition = 0;
 
+    const chipNames = {
+        WC: "Wildcard",
+        FH: "Free Hit",
+        BB: "Bench Boost",
+        TC: "Triple Captain"
+    };
+
     rows.forEach((row, index) => {
-            let position = index + 1;
 
-            if (previousPoints !== null && row.gameweekPoints === previousPoints) {
-                position = previousPosition;
-            }
+        const score = row.score;
 
-            previousPoints = row.gameweekPoints;
+        let position = null;
+
+        if (score) {
+
+            position = getRankedPosition(
+                score.leaguePoints,
+                index,
+                previousPoints,
+                previousPosition
+            );
+
+            previousPoints = score.leaguePoints;
             previousPosition = position;
 
-            // ==================================
-            // CAPTAIN DISPLAY
-            // ==================================
+        }
 
-            let captainText = "—";
+        let captainText = "—";
 
-            if (row.captainName) {
-                captainText = `${row.captainName} ` + `(${row.captainPoints ?? 0} pts)`;
+        if (score?.captainName) {
 
-                if (row.captainMultiplier === 3) {
-                    captainText += " · TC";
-                }
+            captainText = score.captainName;
+
+            if (score.captainPoints !== null) {
+
+                captainText += ` (${score.captainPoints} pts)`;
+
             }
 
-            // ==================================
-            // ROW
-            // ==================================
+            if (
+                score.captainMultiplier === 3 &&
+                row.chip !== "TC"
+            ) {
 
-            const tr = document.createElement("tr");
+                captainText += " · TC";
 
-            tr.innerHTML = `
-                <td>
-                    ${position}
-                </td>
-
-                <td>
-                    ${row.playerName}
-                </td>
-
-                <td>
-                    ${row.gameweekPoints}
-                </td>
-
-                <td>
-                    ${row.overallPosition !== null ? `${row.overallPosition} · ${row.overallPoints} pts` : row.overallPoints
-                    }
-                </td>
-
-                <td>
-                    ${formatPlayerMovement(row.movement)}
-                </td>
-
-                <td>
-                    ${captainText}
-                </td>
-            `;
-
-            tbody.appendChild(tr);
+            }
         }
+
+        const tr = document.createElement("tr");
+
+        function addCell(value, centered = false, bold = false) {
+
+            const cell = tr.insertCell();
+
+            if (centered) {
+
+                cell.classList.add("gameweek-centered");
+
+            }
+
+            if (bold) {
+
+                const strong = document.createElement("strong");
+                strong.textContent = value;
+                cell.appendChild(strong);
+
+            }
+            else {
+
+                cell.textContent = value;
+
+            }
+
+            return cell;
+
+        }
+
+        addCell(position ?? "—", true);
+        addCell(row.playerName);
+
+        addCell(score?.grossPoints ?? "—", true);
+
+        addCell(
+            score
+                ? (score.transferCost > 0
+                    ? `-${score.transferCost}`
+                    : 0)
+                : "—",
+            true
+        );
+
+        addCell(
+            score?.netPoints ?? "—",
+            true,
+            !hasAdjustments
+        );
+
+        if (hasAdjustments) {
+
+            addCell(
+                score
+                    ? (score.adjustment > 0
+                        ? `+${score.adjustment}`
+                        : score.adjustment)
+                    : "—",
+                true
+            );
+
+            addCell(score?.leaguePoints ?? "—", true, true);
+
+        }
+
+        addCell(
+            row.overallPosition !== null
+                ? `${row.overallPosition} · ${row.overallPoints} pts`
+                : "—",
+            true
+        );
+
+        addCell(formatPlayerMovement(row.movement), true);
+
+        addCell(captainText);
+
+        const chipCell = addCell(row.chip ?? "—", true);
+
+        if (row.chip) {
+
+            chipCell.title = chipNames[row.chip] ?? row.chip;
+
+        }
+
+        tbody.appendChild(tr);
+
+    });
+
+    renderGameweekBiggestMover(
+        rows.filter(row => row.score !== null),
+        gameweek
     );
 
-    // ==========================================
-    // BIGGEST MOVER
-    // ==========================================
-
-    renderGameweekBiggestMover(rows, gameweek);
 }
 
 // ==========================================
@@ -310,7 +445,7 @@ function getOverallStandingsAtGameweek(gameweek) {
     const standings = gameweekPageData.players.map(player => {
                 const totalPoints = gameweekPageData.scores
                         .filter(score => score.playerId === player.id && score.gameweek <= gameweek)
-                        .reduce((total, score) => total + score.points - (score.transferCost || 0), 0);
+                        .reduce((total, score) => total + score.leaguePoints, 0);
                     return {
                         playerId:
                             player.id,

@@ -1,5 +1,13 @@
 
-const appData = {season: null, players: [], scores: [], competitionPeriods: []};
+const appData = {
+    season: null,
+    players: [],
+    gameweeks: [],
+    scores: [],
+    competitionPeriods: [],
+    chips: [],
+    chipAvailability: []
+};
 
 // =============== GET DATA FROM THE FPL LEAGUE API ===============
 
@@ -8,16 +16,30 @@ async function loadSeasonData() {
     console.log("data.js: loadSeasonData Called");
 
     const activeSeason = await getActiveSeason();
+
     const data = await apiGet(
         `/seasons/${activeSeason.id}/data?active_only=true`
     );
 
     const season = mapSeason(data.season);
     const players = mapSeasonPlayers(data.players);
+    const gameweeks = mapSeasonGameweeks(data.gameweeks);
     const scores = mapSeasonScores(data.scores);
     const competitionPeriods = mapCompetitionPeriods(data.periods);
+    const chips = mapPlayerChips(data.chips);
+    const chipAvailability = mapSeasonChipAvailability(
+        data.chip_availability
+    );
 
-    Object.assign(appData, {season, players, scores, competitionPeriods});
+    Object.assign(appData, {
+        season,
+        players,
+        gameweeks,
+        scores,
+        competitionPeriods,
+        chips,
+        chipAvailability
+    });
 
     console.log("Application data loaded:");
 }
@@ -139,24 +161,100 @@ function mapSeasonPlayers(data) {
 
 }
 
-function mapSeasonScores(data) {
+function mapSeasonGameweeks(data) {
 
     return data.map(row => ({
+        id: row.id,
+        seasonId: row.season_id,
+        gameweek: row.gameweek,
+        finished: row.finished === true
+    }));
+
+}
+
+function mapSeasonScores(data) {
+
+    return data.map(row => {
+
+        const requiredFields = [
+            "gross_points",
+            "transfer_cost",
+            "net_points",
+            "adjustment",
+            "league_points"
+        ];
+
+        for (const field of requiredFields) {
+
+            if (!Number.isInteger(row[field])) {
+                throw new Error(
+                    `Invalid scoring field '${field}' ` +
+                    `for player ${row.player_id}, ` +
+                    `GW${row.gameweek}`
+                );
+            }
+
+        }
+
+        return {
+            playerId: row.player_id,
+            gameweek: row.gameweek,
+
+            // Authoritative backend scoring fields
+            grossPoints: row.gross_points,
+            transferCost: row.transfer_cost,
+            netPoints: row.net_points,
+            adjustment: row.adjustment,
+            leaguePoints: row.league_points,
+
+            // Score metadata
+            importedAt: row.imported_at,
+            modifiedAt: row.modified_at,
+            note: row.note,
+
+            // Captain information
+            captainName: row.captain_name,
+            captainPoints: row.captain_points !== null
+                ? Number(row.captain_points)
+                : null,
+            captainMultiplier: row.captain_multiplier !== null
+                ? Number(row.captain_multiplier)
+                : null
+        };
+
+    });
+
+}
+
+function mapPlayerChips(data) {
+
+    if (!Array.isArray(data)) {
+
+        throw new Error("Invalid player chip data");
+    }
+
+    return data.map(row => ({
+        seasonId: row.season_id,
         playerId: row.player_id,
         gameweek: row.gameweek,
-        fplPoints: Number(row.fpl_points) || 0,
-        transferCost: Number(row.transfer_cost) || 0,
-        adjustment: Number(row.adjustment) || 0,
-        points: (Number(row.fpl_points) || 0) +
-                (Number(row.adjustment) || 0),
-        note: row.note,
-        captainName: row.captain_name,
-        captainPoints: row.captain_points !== null
-            ? Number(row.captain_points)
-            : null,
-        captainMultiplier: row.captain_multiplier !== null
-            ? Number(row.captain_multiplier)
-            : null
+        chip: row.chip
+    }));
+
+}
+
+function mapSeasonChipAvailability(data) {
+
+    if (!Array.isArray(data)) {
+
+        throw new Error("Invalid season chip availability data");
+    }
+
+    return data.map(row => ({
+        seasonId: row.season_id,
+        chip: row.chip,
+        chipSet: row.chip_set,
+        startGameweek: row.start_gameweek,
+        endGameweek: row.end_gameweek
     }));
 
 }

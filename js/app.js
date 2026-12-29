@@ -17,6 +17,7 @@ async function startup() {
 
         renderSeasonPrizeLeaders(competitionData.competition);
         renderOverallLeague();
+        renderSeasonChipUsage();
         renderCompetition(competitionData.competition);
 
         console.log("Application started successfully.");
@@ -46,8 +47,7 @@ function renderSeasonPrizeLeaders(competition) {
 
         const playerTotals = appData.players.map(player => {const total = appData.scores
                                 .filter(score => score.playerId === player.id)
-                                //.reduce((sum, score) => sum + score.points, 0);
-                                .reduce((sum, score) => sum + score.points - (score.transferCost || 0), 0);
+                                .reduce((sum, score) => sum + score.leaguePoints, 0);
                             return {
                                 playerId: player.id,
                                 playerName: player.name,
@@ -122,53 +122,57 @@ function renderSeasonPrizeLeaders(competition) {
         }
     }
 
-    // ==========================================
-    // HIGHEST SCORING GAMEWEEK
-    // ==========================================
+    // ================= HIGHEST GAMEWEEK PRIZE =================
 
-    const highestGameweekLeaderElement = document.getElementById("highestGameweekLeader");
-    const highestGameweekDetailsElement = document.getElementById("highestGameweekDetails");
+    const highestGameweekLeaderElement =
+        document.getElementById("highestGameweekLeader");
 
-    if (highestGameweekLeaderElement && highestGameweekDetailsElement) {
+    const highestGameweekDetailsElement =
+        document.getElementById("highestGameweekDetails");
 
-        let highestPoints = null;
-        let leaders = [];
+    if (
+        highestGameweekLeaderElement &&
+        highestGameweekDetailsElement
+    ) {
 
-        appData.scores.forEach(score => {const points = Number(score.points) || 0;
-
-                if (points <= 0) {
-                    return;
-                }
-
-                if (highestPoints === null || points > highestPoints) {
-                    highestPoints = points;
-                    leaders = [score];
-                }
-                else if (points === highestPoints) {
-                    leaders.push(score);
-                }
-            }
+        const result = calculateHighestGameweekPrize(
+            appData.players,
+            appData.gameweeks,
+            appData.scores
         );
 
-
-        if (highestPoints === null || leaders.length === 0) {
+        if (result.winners.length === 0) {
 
             highestGameweekLeaderElement.textContent = "—";
-            highestGameweekDetailsElement.textContent = "No gameweek scores yet";
-        }
-        else {
-            const names = leaders.map(score => {const player = appData.players.find(player => player.id === score.playerId);
-                        return (player?.name ?? "Unknown"
-                        );
-                    }
-                );
 
-            const gameweeks = [...new Set(leaders.map(score => score.gameweek))];
+            highestGameweekDetailsElement.textContent =
+                "No completed gameweek scores yet";
 
-            highestGameweekLeaderElement.textContent = names.length > 1 ? `Tied: ${names.join(" / ")}`: names[0];
-            highestGameweekDetailsElement.textContent = `${highestPoints} points — ` + gameweeks .map(gameweek => `GW${gameweek}`)
-                                                        .join(" / ");
+        } else {
+
+            const names = result.winners.map(
+                winner => winner.playerName
+            );
+
+            const gameweeks = [
+                ...new Set(
+                    result.winningScores.map(
+                        score => score.gameweek
+                    )
+                )
+            ].sort((a, b) => a - b);
+
+            highestGameweekLeaderElement.textContent =
+                names.length > 1
+                    ? `Tied: ${names.join(" / ")}`
+                    : names[0];
+
+            highestGameweekDetailsElement.textContent =
+                `${result.highestPoints} points — ` +
+                gameweeks.map(gw => `GW${gw}`).join(" / ");
+
         }
+
     }
 
     // ==========================================
@@ -180,42 +184,14 @@ function renderSeasonPrizeLeaders(competition) {
 
     if (captainLeaderElement && captainDetailsElement) {
 
-        let highestCaptainPoints = null;        
-        let captainLeaders = [];
-
-        appData.scores.forEach(score => {
-
-                // --------------------------------------
-                // NO CAPTAIN DATA
-                // --------------------------------------
-
-                if (score.captainPoints === null || score.captainMultiplier === null) {
-                    return;
-                }
-
-                // --------------------------------------
-                // EXCLUDE TRIPLE CAPTAIN
-                // --------------------------------------
-
-                if (score.captainMultiplier === 3) {
-                    return;
-                }
-
-                const captainPoints = Number(score.captainPoints) || 0;
-
-                if (captainPoints <= 0) {
-                    return;
-                }
-
-                if (highestCaptainPoints === null || captainPoints > highestCaptainPoints) {
-                    highestCaptainPoints = captainPoints;
-                    captainLeaders = [score];
-                }
-                else if (captainPoints === highestCaptainPoints) {
-                    captainLeaders.push(score);
-                }
-            }
+        const captainResult = calculateMysteryCaptainPrize(
+            appData.players,
+            appData.gameweeks,
+            appData.scores
         );
+
+        const highestCaptainPoints = captainResult.highestPoints;
+        const captainLeaders = captainResult.winningScores;
 
         if (highestCaptainPoints === null || captainLeaders.length === 0) {
             captainLeaderElement.textContent = "—";
@@ -224,28 +200,40 @@ function renderSeasonPrizeLeaders(competition) {
         else {
             captainLeaderElement.innerHTML = "";
 
-            captainLeaders.forEach(score => {
-                const player = appData.players.find(player => player.id === score.playerId);
-                const playerName = player?.name ?? "Unknown";
+            const captainGroups = groupSeasonCaptainLeaders(
+                appData.players,
+                captainLeaders
+            );
 
-                const playerBlock = document.createElement("div");
-                playerBlock.className = "season-captain-leader";
+            captainGroups.forEach(group => {
 
-                const nameElement = document.createElement("div");
-                nameElement.className = "season-captain-leader-name";
-                nameElement.textContent = playerName;
+                const captainBlock = document.createElement("div");
 
-                const detailsElement = document.createElement("div");
-                detailsElement.className = "season-captain-leader-details";
-                detailsElement.textContent =
-                    `${score.captainName ?? "Captain"} · ` +
-                    `GW${score.gameweek} · ` +
-                    `${score.captainPoints} points`;
+                captainBlock.className = "season-captain-leader";
 
-                playerBlock.appendChild(nameElement);
-                playerBlock.appendChild(detailsElement);
+                const headingElement = document.createElement("div");
 
-                captainLeaderElement.appendChild(playerBlock);
+                headingElement.className =
+                    "season-captain-leader-name";
+
+                headingElement.textContent =
+                    `${group.captainName} · ` +
+                    `GW${group.gameweek} · ` +
+                    `${group.captainPoints} pts`;
+
+                const namesElement = document.createElement("div");
+
+                namesElement.className =
+                    "season-captain-leader-details";
+
+                namesElement.textContent =
+                    group.playerNames.join(", ");
+
+                captainBlock.appendChild(headingElement);
+                captainBlock.appendChild(namesElement);
+
+                captainLeaderElement.appendChild(captainBlock);
+
             });
 
             captainDetailsElement.textContent = "";
@@ -260,45 +248,94 @@ function renderOverallLeague() {
     console.log("app.js: renderOverallLeague Called");
 
     const tableBody = document.querySelector("#overallTable tbody");
-
     tableBody.innerHTML = "";
 
-    const league = getOverallLeague(appData.players, appData.scores);
+    const league = getOverallLeague(
+        appData.players,
+        appData.scores
+    );
+
+    const hasAdjustments = league.some(
+        player => player.adjustment !== 0
+    );
+
+    document.getElementById("overallAdjustmentHeading")
+        .hidden = !hasAdjustments;
+
+    document.getElementById("overallLeagueHeading")
+        .hidden = !hasAdjustments;
 
     let previousTotal = null;
     let previousPosition = 0;
 
     league.forEach((player, index) => {
-            const position = getRankedPosition(player.total, index, previousTotal, previousPosition);
-            previousTotal = player.total;
-            previousPosition =  position;
-            const isLeader = position === 1 && player.total > 0;
 
-            const row = document.createElement("tr");
+        const position = getRankedPosition(
+            player.total,
+            index,
+            previousTotal,
+            previousPosition
+        );
 
-            row.innerHTML = `
-                <td>
-                    ${isLeader ? `${position}` : position}
-                </td>
+        previousTotal = player.total;
+        previousPosition = position;
 
-                <td>
-                    ${player.name}
-                </td>
+        const isLeader = position === 1 && player.total > 0;
 
-                <td>
-                    <strong>
-                        ${player.total}
-                    </strong>
-                </td>
-            `;
+        const row = document.createElement("tr");
 
-            if (isLeader) {
-                row.classList.add("overall-season-winner");
+        function addCell(value, bold = false) {
+
+            const cell = row.insertCell();
+
+            if (bold) {
+
+                const strong = document.createElement("strong");
+                strong.textContent = value;
+                cell.appendChild(strong);
+
             }
+            else {
 
-            tableBody.appendChild(row);
+                cell.textContent = value;
+
+            }
         }
-    );
+
+        addCell(position);
+        addCell(player.name);
+        addCell(player.grossPoints);
+
+        addCell(
+            player.transferCost > 0
+                ? `-${player.transferCost}`
+                : 0
+        );
+
+        addCell(player.netPoints, !hasAdjustments);
+
+        if (hasAdjustments) {
+
+            addCell(
+                player.adjustment > 0
+                    ? `+${player.adjustment}`
+                    : player.adjustment
+            );
+
+            addCell(player.total, true);
+
+        }
+
+        if (isLeader) {
+
+            row.classList.add("overall-season-winner");
+
+        }
+
+        tableBody.appendChild(row);
+
+    });
+
 }
 
 function getOverallLeague(players, scores) {
@@ -306,23 +343,266 @@ function getOverallLeague(players, scores) {
     console.log("app.js: getOverallLeague Called");
 
     const league = players.map(player => {
-                const total = scores.filter(score => score.playerId === player.id)
-                        //.reduce((sum, score) => sum + score.points, 0);
-                        .reduce((sum, score) => sum + score.points - (score.transferCost || 0), 0);
-                    return {
-                        id:
-                            player.id,
-                        name:
-                            player.name,
-                        total:
-                            total
-                    };
-                }
-            );
+
+        const totals = scores
+            .filter(score => score.playerId === player.id)
+            .reduce((totals, score) => {
+
+                totals.grossPoints += score.grossPoints;
+                totals.transferCost += score.transferCost;
+                totals.netPoints += score.netPoints;
+                totals.adjustment += score.adjustment;
+                totals.total += score.leaguePoints;
+
+                return totals;
+
+            }, {
+                grossPoints: 0,
+                transferCost: 0,
+                netPoints: 0,
+                adjustment: 0,
+                total: 0
+            });
+
+        return {
+            id: player.id,
+            name: player.name,
+            ...totals
+        };
+
+    });
 
     league.sort((a, b) => b.total - a.total);
 
     return league;
+
+}
+
+// ===================== SEASON CHIP USAGE ======================
+
+function renderSeasonChipUsage() {
+
+    console.log("app.js: renderSeasonChipUsage Called");
+
+    const table = document.getElementById("seasonChipTable");
+
+    const tableContainer = document.getElementById(
+        "seasonChipTableContainer"
+    );
+
+    const message = document.getElementById(
+        "seasonChipUsageMessage"
+    );
+
+    const legend = document.getElementById(
+        "seasonChipLegend"
+    );
+
+    const warning = document.getElementById(
+        "seasonChipUnassignedMessage"
+    );
+
+    const thead = table.querySelector("thead");
+    const tbody = table.querySelector("tbody");
+
+    thead.innerHTML = "";
+    tbody.innerHTML = "";
+
+    const players = getOverallLeague(
+        appData.players,
+        appData.scores
+    );
+
+    const summary = buildSeasonChipSummary(
+        appData.season,
+        players,
+        appData.gameweeks,
+        appData.chips,
+        appData.chipAvailability
+    );
+
+    const hasConfiguration = summary.sets.length > 0;
+
+    tableContainer.hidden = !hasConfiguration;
+    legend.hidden = !hasConfiguration;
+    message.hidden = hasConfiguration;
+
+    message.textContent =
+        "Chip availability has not been configured for this season.";
+
+    warning.hidden = summary.unassignedUsages.length === 0;
+
+    warning.textContent = summary.unassignedUsages.length > 0
+        ? "Chip usage outside configured windows: " +
+            summary.unassignedUsages.map(usage =>
+                `${usage.playerName} — ${usage.chip} GW${usage.gameweek}`
+            ).join("; ")
+        : "";
+
+    if (!hasConfiguration) {
+        return;
+    }
+
+    const chipNames = {
+        WC: "Wildcard",
+        FH: "Free Hit",
+        BB: "Bench Boost",
+        TC: "Triple Captain"
+    };
+
+    // ==========================================
+    // GROUPED CHIP SET HEADINGS
+    // ==========================================
+
+    const setHeadingRow = document.createElement("tr");
+
+    const playerHeading = document.createElement("th");
+
+    playerHeading.textContent = "Player";
+    playerHeading.rowSpan = 2;
+    playerHeading.scope = "col";
+    playerHeading.className = "season-chip-player";
+
+    setHeadingRow.appendChild(playerHeading);
+
+    summary.sets.forEach(set => {
+
+        const heading = document.createElement("th");
+
+        heading.colSpan = set.windows.length;
+
+        heading.className = "season-chip-set-heading";
+
+        heading.textContent =
+            `Set ${set.chipSet} · ` +
+            `GW${set.startGameweek}–${set.endGameweek}`;
+
+        setHeadingRow.appendChild(heading);
+
+    });
+
+    thead.appendChild(setHeadingRow);
+
+    // ==========================================
+    // INDIVIDUAL CHIP HEADINGS
+    // ==========================================
+
+    const chipHeadingRow = document.createElement("tr");
+
+    summary.sets.forEach(set => {
+
+        set.windows.forEach(window => {
+
+            const heading = document.createElement("th");
+
+            heading.scope = "col";
+            heading.textContent = window.chip;
+
+            heading.title =
+                `${chipNames[window.chip] ?? window.chip}: ` +
+                `GW${window.startGameweek}–${window.endGameweek}`;
+
+            chipHeadingRow.appendChild(heading);
+
+        });
+
+    });
+
+    thead.appendChild(chipHeadingRow);
+
+    // ==========================================
+    // PLAYER CHIP USAGE
+    // ==========================================
+
+    summary.rows.forEach(player => {
+
+        const row = document.createElement("tr");
+
+        const playerCell = row.insertCell();
+
+        playerCell.className = "season-chip-player";
+        playerCell.textContent = player.playerName;
+
+        player.slots.forEach(slot => {
+
+            const cell = row.insertCell();
+
+            const badge = document.createElement("span");
+
+            badge.className =
+                `season-chip-status season-chip-${slot.status}`;
+
+            const chipName = chipNames[slot.chip] ?? slot.chip;
+
+            const windowText =
+                `Set ${slot.chipSet}: ` +
+                `GW${slot.startGameweek}–${slot.endGameweek}`;
+
+            switch (slot.status) {
+
+                case "used":
+
+                    badge.textContent = `GW${slot.gameweeks[0]}`;
+
+                    badge.title =
+                        `${chipName} used in GW${slot.gameweeks[0]}`;
+
+                    break;
+
+                case "multiple":
+
+                    badge.textContent = slot.gameweeks
+                        .map(gameweek => `GW${gameweek}`)
+                        .join(" / ");
+
+                    badge.title =
+                        `${chipName}: Multiple recorded uses`;
+
+                    break;
+
+                case "future":
+
+                    badge.textContent = "🔒";
+
+                    badge.setAttribute("role", "img");
+                    badge.setAttribute(
+                        "aria-label",
+                        "Not yet available"
+                    );
+
+                    badge.title =
+                        `${chipName} — ${windowText} — Not yet available`;
+
+                    break;
+
+                case "ended":
+
+                    badge.textContent = "Ended";
+
+                    badge.title =
+                        `${chipName} — ${windowText} — Window ended`;
+
+                    break;
+
+                default:
+
+                    badge.textContent = "—";
+
+                    badge.title =
+                        `${chipName} — No usage recorded`;
+
+                    break;
+
+            }
+
+            cell.appendChild(badge);
+
+        });
+
+        tbody.appendChild(row);
+
+    });
+
 }
 
 // ================== PERIOD COMPETITION TABLE ===================
@@ -645,8 +925,10 @@ function calculatePeriodCompetition(season, players, scores) {
                         score =>
                             score.playerId ===  player.id && score.gameweek >=  period.startGameweek && score.gameweek <= period.endGameweek);
 
-                        //const points = playerScores.reduce((total, score) => total + score.points, 0);
-                        const points = playerScores.reduce((total, score) => total + score.points - (score.transferCost || 0), 0);
+                        const points = playerScores.reduce(
+                            (total, score) => total + score.leaguePoints,
+                            0
+                        );
 
                         return {
                             playerId:
