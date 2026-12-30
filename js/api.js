@@ -4,9 +4,9 @@
  * FPL League - Public API Client
  */
 
-// Local development configuration. Production URL to be configured at deployment.
+// Same-origin API configuration for development and production.
 const API_CONFIG = Object.freeze({
-    baseUrl: "http://127.0.0.1:8010/api/v1/public"
+    baseUrl: "/api/v1/public"
 });
 
 const API_BASE_URL = API_CONFIG.baseUrl;
