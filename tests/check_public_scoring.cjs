@@ -64,7 +64,10 @@ const elementIds = [
     "gameweekBestCaptain",
     "gameweekBestCaptainDetails",
     "gameweekBiggestMover",
-    "gameweekBiggestMoverDetails"
+    "gameweekBiggestMoverDetails",
+    "gameweekSelectedNumber",
+    "gameweekPublicationStatus",
+    "gameweekOverallNote"
 ];
 
 const elements = Object.fromEntries(
@@ -191,8 +194,18 @@ const rawScores = [
 const scores = context.mapSeasonScores(rawScores);
 
 const gameweeks = [
-    { gameweek: 1, finished: true },
-    { gameweek: 2, finished: true }
+    {
+        gameweek: 1,
+        finished: true,
+        resultsStatus: "legacy",
+        dataChecked: null
+    },
+    {
+        gameweek: 2,
+        finished: true,
+        resultsStatus: "published",
+        dataChecked: true
+    }
 ];
 
 context.fixture = {
@@ -511,4 +524,538 @@ test("No eligible captain data handled correctly", () => {
 });
 
 console.log();
+
+// SECTION 11.6 PUBLICATION TESTS
+
+// ===================== PUBLICATION ELIGIBILITY =====================
+
+test("Finished legacy gameweek is eligible", () => {
+    assert.equal(context.isGameweekPublished({
+        finished: true,
+        resultsStatus: "legacy",
+        dataChecked: null
+    }), true);
+});
+
+test("Unfinished legacy gameweek is ineligible", () => {
+    assert.equal(context.isGameweekPublished({
+        finished: false,
+        resultsStatus: "legacy"
+    }), false);
+});
+
+test("Confirmed published gameweek is eligible", () => {
+    assert.equal(context.isGameweekPublished({
+        finished: true,
+        resultsStatus: "published",
+        dataChecked: true
+    }), true);
+});
+
+test("Published gameweek without data confirmation is ineligible", () => {
+    for (const dataChecked of [false, null, undefined]) {
+        assert.equal(context.isGameweekPublished({
+            finished: true,
+            resultsStatus: "published",
+            dataChecked
+        }), false);
+    }
+});
+
+test("Unfinished published gameweek is ineligible", () => {
+    assert.equal(context.isGameweekPublished({
+        finished: false,
+        resultsStatus: "published",
+        dataChecked: true
+    }), false);
+});
+
+test("Pending gameweek is ineligible even if finished", () => {
+    assert.equal(context.isGameweekPublished({
+        finished: true,
+        resultsStatus: "pending",
+        dataChecked: true
+    }), false);
+});
+
+test("Missing or unknown publication status is ineligible", () => {
+    for (const metadata of [
+        null,
+        undefined,
+        { finished: true },
+        { finished: true, resultsStatus: "unknown" }
+    ]) {
+        assert.equal(
+            context.isGameweekPublished(metadata),
+            false
+        );
+    }
+});
+
+// ===================== CAPTAIN PRESENTATION =====================
+
+const originalSelection = {
+    captainName: "Haaland",
+    viceCaptainName: "Rogers"
+};
+
+function captainDisplay(selection, score, chip = null) {
+    return plain(
+        context.getGameweekCaptainDisplay(
+            selection,
+            score,
+            chip
+        )
+    );
+}
+
+test("Early selections display without captain points", () => {
+    assert.deepEqual(
+        captainDisplay(originalSelection, null),
+        {
+            captain: "Haaland",
+            viceCaptain: "Rogers"
+        }
+    );
+});
+
+test("Normal effective captain receives captain points", () => {
+    assert.deepEqual(
+        captainDisplay(originalSelection, {
+            captainName: "Haaland",
+            captainPoints: 12,
+            captainMultiplier: 2
+        }),
+        {
+            captain: "Haaland (12 pts)",
+            viceCaptain: "Rogers"
+        }
+    );
+});
+
+test("Vice-captain substitution preserves original selection", () => {
+    assert.deepEqual(
+        captainDisplay(originalSelection, {
+            captainName: "Rogers",
+            captainPoints: 12,
+            captainMultiplier: 2
+        }),
+        {
+            captain: "Haaland",
+            viceCaptain: "Rogers (12 pts) [C]"
+        }
+    );
+});
+
+test("Legacy captain information remains available", () => {
+    assert.deepEqual(
+        captainDisplay(null, {
+            captainName: "Salah",
+            captainPoints: 18,
+            captainMultiplier: 2
+        }),
+        {
+            captain: "Salah (18 pts)",
+            viceCaptain: "\u2014"
+        }
+    );
+});
+
+test("Missing captain information remains unavailable", () => {
+    assert.deepEqual(
+        captainDisplay(null, null),
+        {
+            captain: "\u2014",
+            viceCaptain: "\u2014"
+        }
+    );
+
+    assert.deepEqual(
+        captainDisplay(originalSelection, {
+            captainName: null,
+            captainPoints: null
+        }),
+        {
+            captain: "Haaland",
+            viceCaptain: "Rogers"
+        }
+    );
+});
+
+test("Zero and negative captain points remain visible", () => {
+    for (const points of [0, -2]) {
+        assert.equal(
+            captainDisplay(originalSelection, {
+                captainName: "Haaland",
+                captainPoints: points,
+                captainMultiplier: 2
+            }).captain,
+            `Haaland (${points} pts)`
+        );
+    }
+});
+
+test("Unmatched effective captain is explicitly identified", () => {
+    assert.deepEqual(
+        captainDisplay(originalSelection, {
+            captainName: "Salah",
+            captainPoints: 20,
+            captainMultiplier: 2
+        }),
+        {
+            captain: "Haaland [Effective: Salah (20 pts)]",
+            viceCaptain: "Rogers"
+        }
+    );
+});
+
+test("Triple Captain annotation is retained without duplication", () => {
+    const score = {
+        captainName: "Haaland",
+        captainPoints: 36,
+        captainMultiplier: 3
+    };
+
+    assert.equal(
+        captainDisplay(originalSelection, score).captain,
+        "Haaland (36 pts) \u00b7 TC"
+    );
+
+    assert.equal(
+        captainDisplay(originalSelection, score, "TC").captain,
+        "Haaland (36 pts)"
+    );
+});
+
+// ===================== PUBLICATION TEST FIXTURES =====================
+
+const pendingScore = context.mapSeasonScores([
+    rawScore(1, 3, 999, 0, 0, "Haaland", 300, 2)
+])[0];
+
+context.publicationFixture = {
+    players,
+    gameweeks: [
+        ...gameweeks,
+        {
+            gameweek: 3,
+            finished: false,
+            resultsStatus: "pending",
+            dataChecked: null,
+            selectionsLastImportedAt: "2027-01-02T08:00:00Z"
+        },
+        {
+            gameweek: 4,
+            finished: true,
+            resultsStatus: "pending",
+            dataChecked: true
+        }
+    ],
+    scores: [
+        ...scores,
+        pendingScore
+    ],
+    selections: [
+        {
+            playerId: 1,
+            gameweek: 2,
+            captainName: "Salah",
+            viceCaptainName: "Haaland"
+        },
+        {
+            playerId: 1,
+            gameweek: 3,
+            captainName: "Haaland",
+            viceCaptainName: "Rogers"
+        }
+    ],
+    chips: [
+        ...context.fixture.chips,
+        { playerId: 1, gameweek: 3, chip: "FH" }
+    ]
+};
+
+vm.runInContext(`
+    Object.assign(gameweekPageData, publicationFixture);
+`, context);
+
+// ===================== PENDING GAMEWEEK PROTECTION =====================
+
+test("Published score filtering excludes pending and unknown gameweeks", () => {
+    const result = context.getPublishedScores(
+        context.publicationFixture.gameweeks,
+        [
+            ...context.publicationFixture.scores,
+            { ...pendingScore, gameweek: 4 },
+            { ...pendingScore, gameweek: 99 }
+        ]
+    );
+
+    assert.equal(result.length, scores.length);
+
+    assert.ok(result.every(score => score.gameweek <= 2));
+});
+
+test("Latest published gameweek excludes pending gameweeks", () => {
+    assert.equal(
+        context.getLatestPublishedGameweek(
+            context.publicationFixture.gameweeks
+        ),
+        2
+    );
+
+    assert.equal(
+        context.getLatestPublishedGameweek([]),
+        0
+    );
+});
+
+test("Pending score cannot affect cumulative standings", () => {
+    assert.deepEqual(
+        plain(context.getOverallStandingsAtGameweek(3)),
+        plain(context.getOverallStandingsAtGameweek(2))
+    );
+});
+
+test("Pending gameweek table displays selections but no score", () => {
+    context.renderGameweekResults(3, [pendingScore]);
+
+    const rows = tableRows("#gameweekResultsTable tbody");
+    const alpha = rows.find(row => row[1] === "Alpha");
+
+    assert.equal(rows.length, players.length);
+    assert.equal(alpha[0], "\u2014");
+    assert.equal(alpha[2], "\u2014");
+    assert.equal(alpha[3], "\u2014");
+    assert.equal(alpha[4], "\u2014");
+
+    assert.equal(alpha.at(-4), "\u2014");
+    assert.equal(alpha.at(-3), "Haaland");
+    assert.equal(alpha.at(-2), "Rogers");
+    assert.equal(alpha.at(-1), "FH");
+
+    assert.ok(!alpha.join(" ").includes("999"));
+});
+
+test("Pending gameweek highlights await final results", () => {
+    context.renderGameweekSummary(3);
+
+    for (const id of [
+        "gameweekTopScorer",
+        "gameweekBestCaptain",
+        "gameweekBiggestMover"
+    ]) {
+        assert.equal(
+            elements[id].textContent,
+            "\u2014"
+        );
+    }
+
+    for (const id of [
+        "gameweekTopScorerDetails",
+        "gameweekBestCaptainDetails",
+        "gameweekBiggestMoverDetails"
+    ]) {
+        assert.equal(
+            elements[id].textContent,
+            "Awaiting final results"
+        );
+    }
+});
+
+test("Pending gameweek status distinguishes imported selections", () => {
+    context.renderGameweekSummary(3);
+
+    assert.equal(
+        elements.gameweekPublicationStatus.textContent,
+        "Selections imported - final results pending"
+    );
+
+    context.renderGameweekSummary(4);
+
+    assert.equal(
+        elements.gameweekPublicationStatus.textContent,
+        "Awaiting selections and final results"
+    );
+});
+
+// ===================== PUBLISHED AND LEGACY RENDERING =====================
+
+test("Published results display effective vice-captain points", () => {
+    context.renderGameweekSummary(2);
+
+    const alpha = tableRows("#gameweekResultsTable tbody")
+        .find(row => row[1] === "Alpha");
+
+    assert.equal(alpha.at(-3), "Salah");
+    assert.equal(alpha.at(-2), "Haaland (24 pts) [C]");
+});
+
+test("Published gameweek status and highlights are restored", () => {
+    assert.equal(
+        elements.gameweekPublicationStatus.textContent,
+        "Final results published"
+    );
+
+    assert.equal(
+        elements.gameweekTopScorer.textContent,
+        "Tied: Bravo / Charlie"
+    );
+
+    assert.equal(
+        elements.gameweekTopScorerDetails.textContent,
+        "75 points"
+    );
+});
+
+test("Legacy results retain captain without inventing vice-captain", () => {
+    context.renderGameweekSummary(1);
+
+    const alpha = tableRows("#gameweekResultsTable tbody")
+        .find(row => row[1] === "Alpha");
+
+    assert.equal(alpha.at(-3), "Haaland (24 pts)");
+    assert.equal(alpha.at(-2), "\u2014");
+
+    assert.equal(
+        elements.gameweekPublicationStatus.textContent,
+        "Historical results"
+    );
+});
+
+test("Vice-Captain column preserves table alignment", () => {
+    context.renderGameweekSummary(1);
+
+    assert.ok(
+        tableRows("#gameweekResultsTable tbody")
+            .every(row => row.length === 10)
+    );
+
+    context.renderGameweekSummary(2);
+
+    assert.ok(
+        tableRows("#gameweekResultsTable tbody")
+            .every(row => row.length === 12)
+    );
+});
+
+console.log();
+
+
+// ===================== PUBLICATION PRESENTATION =====================
+
+test("Pending publication uses pending status styling", () => {
+
+    context.renderGameweekSummary(3);
+
+    assert.equal(
+        elements.gameweekPublicationStatus.className,
+        "gameweek-status-pending"
+    );
+
+});
+
+test("Pending gameweek explains latest published standings", () => {
+
+    context.renderGameweekSummary(3);
+
+    assert.equal(
+        elements.gameweekOverallNote.textContent,
+        "Overall standings include published results through GW2."
+    );
+
+    assert.equal(
+        elements.gameweekOverallNote.hidden,
+        false
+    );
+
+    assert.equal(
+        elements.gameweekPublicationStatus.title,
+        elements.gameweekOverallNote.textContent
+    );
+
+});
+
+test("Pending gameweek without selections retains standings explanation", () => {
+
+    context.renderGameweekSummary(4);
+
+    assert.equal(
+        elements.gameweekPublicationStatus.textContent,
+        "Awaiting selections and final results"
+    );
+
+    assert.equal(
+        elements.gameweekPublicationStatus.className,
+        "gameweek-status-pending"
+    );
+
+    assert.equal(
+        elements.gameweekOverallNote.textContent,
+        "Overall standings include published results through GW2."
+    );
+
+    assert.equal(
+        elements.gameweekOverallNote.hidden,
+        false
+    );
+
+});
+
+test("Published gameweek uses published status styling", () => {
+
+    context.renderGameweekSummary(2);
+
+    assert.equal(
+        elements.gameweekPublicationStatus.className,
+        "gameweek-status-published"
+    );
+
+});
+
+test("Historical gameweek uses legacy status styling", () => {
+
+    context.renderGameweekSummary(1);
+
+    assert.equal(
+        elements.gameweekPublicationStatus.className,
+        "gameweek-status-legacy"
+    );
+
+});
+
+test("Published and historical navigation clears pending explanation", () => {
+
+    for (const gameweek of [2, 1]) {
+
+        context.renderGameweekSummary(3);
+
+        assert.equal(
+            elements.gameweekOverallNote.hidden,
+            false
+        );
+
+        context.renderGameweekSummary(gameweek);
+
+        assert.equal(
+            elements.gameweekOverallNote.hidden,
+            true
+        );
+
+        assert.equal(
+            elements.gameweekOverallNote.textContent,
+            ""
+        );
+
+        assert.equal(
+            elements.gameweekPublicationStatus.title,
+            ""
+        );
+
+    }
+
+});
+
+console.log();
+
 console.log(`ALL ${passed} PUBLIC SCORING TESTS PASSED`);

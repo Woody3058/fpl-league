@@ -2,6 +2,8 @@
 const gameweekPageData = {
     season: null,
     players: [],
+    gameweeks: [],
+    selections: [],
     scores: [],
     chips: []
 };
@@ -19,7 +21,12 @@ async function startupGameweeks() {
         Object.assign(gameweekPageData, {
             season: appData.season,
             players: appData.players,
-            scores: appData.scores,
+            gameweeks: appData.gameweeks,
+            selections: appData.selections,
+            scores: getPublishedScores(
+                appData.gameweeks,
+                appData.scores
+            ),
             chips: appData.chips
         });
 
@@ -88,9 +95,90 @@ function renderGameweekSummary(gameweek) {
             activePlayerIds.has(score.playerId)
     );
 
-    renderGameweekTopScorer(currentScores);
-    renderGameweekBestCaptain(currentScores);
-    renderGameweekResults(gameweek, currentScores);
+    const metadata = gameweekPageData.gameweeks.find(
+        row => row.gameweek === gameweek
+    );
+
+    const published = isGameweekPublished(metadata);
+
+    const statusElement = document.getElementById(
+        "gameweekPublicationStatus"
+    );
+
+    if (published) {
+
+        statusElement.textContent =
+            metadata.resultsStatus === "legacy"
+                ? "Historical results"
+                : "Final results published";
+
+    }
+    else {
+
+        statusElement.textContent =
+            metadata?.selectionsLastImportedAt
+                ? "Selections imported - final results pending"
+                : "Awaiting selections and final results";
+
+    }
+
+    statusElement.className = published
+        ? metadata.resultsStatus === "legacy"
+            ? "gameweek-status-legacy"
+            : "gameweek-status-published"
+        : "gameweek-status-pending";
+
+    // Explain cumulative standings while final results
+    // for the selected gameweek remain unpublished.
+
+    let overallNote = "";
+
+    if (!published) {
+
+        const latestPublishedGameweek =
+            getLatestPublishedGameweek(
+                gameweekPageData.gameweeks.filter(
+                    row => row.gameweek <= gameweek
+                )
+            );
+
+        overallNote = latestPublishedGameweek > 0
+            ? `Overall standings include published results through GW${latestPublishedGameweek}.`
+            : "No final gameweek results have been published.";
+    }
+
+    statusElement.title = overallNote;
+
+    // Update the existing contextual note in the browser.
+    const overallNoteElement = document.getElementById(
+        "gameweekOverallNote"
+    );
+
+    if (overallNoteElement) {
+        overallNoteElement.textContent = overallNote;
+        overallNoteElement.hidden = !overallNote;
+    }
+
+    const visibleScores = published ? currentScores : [];
+
+    renderGameweekTopScorer(visibleScores);
+    renderGameweekBestCaptain(visibleScores);
+    renderGameweekResults(gameweek, visibleScores);
+
+    if (!published) {
+
+        [
+            "gameweekTopScorerDetails",
+            "gameweekBestCaptainDetails",
+            "gameweekBiggestMoverDetails"
+        ].forEach(id => {
+
+            document.getElementById(id).textContent =
+                "Awaiting final results";
+
+        });
+
+    }
 }
 
 // ==========================================
@@ -201,6 +289,55 @@ function renderGameweekBestCaptain(scores) {
 // RESULTS TABLE
 // ==========================================
 
+function getGameweekCaptainDisplay(selection, score, chip) {
+
+    let captain = selection?.captainName ??
+        score?.captainName ?? "\u2014";
+
+    let viceCaptain = selection?.viceCaptainName ??
+        "\u2014";
+
+    if (!score?.captainName) {
+        return { captain, viceCaptain };
+    }
+
+    const effectiveName = score.captainName;
+
+    let effectiveText = effectiveName;
+
+    if (Number.isFinite(score.captainPoints)) {
+
+        effectiveText += ` (${score.captainPoints} pts)`;
+
+    }
+
+    if (
+        score.captainMultiplier === 3 &&
+        chip !== "TC"
+    ) {
+        effectiveText += " \u00b7 TC";
+    }
+
+    if (!selection || effectiveName === selection.captainName) {
+
+        captain = effectiveText;
+
+    }
+    else if (effectiveName === selection.viceCaptainName) {
+
+        viceCaptain = effectiveText + " [C]";
+
+    }
+    else {
+
+        captain += ` [Effective: ${effectiveText}]`;
+
+    }
+
+    return { captain, viceCaptain };
+
+}
+
 function renderGameweekResults(gameweek, scores) {
 
     console.log("gameweeks.js: renderGameweekResults Called");
@@ -212,6 +349,14 @@ function renderGameweekResults(gameweek, scores) {
     }
 
     tbody.innerHTML = "";
+
+    const metadata = gameweekPageData.gameweeks.find(
+        row => row.gameweek === gameweek
+    );
+
+    scores = isGameweekPublished(metadata)
+        ? scores.filter(score => score.gameweek === gameweek)
+        : [];
 
     const overallStandings = getOverallStandingsAtGameweek(gameweek);
 
@@ -241,8 +386,15 @@ function renderGameweekResults(gameweek, scores) {
                 item.gameweek === gameweek
         );
 
+        const selection = gameweekPageData.selections.find(
+            item =>
+                item.playerId === player.id &&
+                item.gameweek === gameweek
+        ) ?? null;
+
         return {
             playerName: player.name,
+            selection,
             score,
             overallPoints: overall?.totalPoints ?? 0,
             overallPosition: overall?.position ?? null,
@@ -318,27 +470,11 @@ function renderGameweekResults(gameweek, scores) {
 
         }
 
-        let captainText = "—";
-
-        if (score?.captainName) {
-
-            captainText = score.captainName;
-
-            if (score.captainPoints !== null) {
-
-                captainText += ` (${score.captainPoints} pts)`;
-
-            }
-
-            if (
-                score.captainMultiplier === 3 &&
-                row.chip !== "TC"
-            ) {
-
-                captainText += " · TC";
-
-            }
-        }
+        const captainDisplay = getGameweekCaptainDisplay(
+            row.selection,
+            score,
+            row.chip
+        );
 
         const tr = document.createElement("tr");
 
@@ -413,7 +549,8 @@ function renderGameweekResults(gameweek, scores) {
 
         addCell(formatPlayerMovement(row.movement), true);
 
-        addCell(captainText);
+        addCell(captainDisplay.captain);
+        addCell(captainDisplay.viceCaptain);
 
         const chipCell = addCell(row.chip ?? "—", true);
 
@@ -442,8 +579,13 @@ function getOverallStandingsAtGameweek(gameweek) {
 
     console.log("gameweeks.js: getOverallStandingsAtGameweek Called");
 
+    const publishedScores = getPublishedScores(
+        gameweekPageData.gameweeks,
+        gameweekPageData.scores
+    );
+
     const standings = gameweekPageData.players.map(player => {
-                const totalPoints = gameweekPageData.scores
+                const totalPoints = publishedScores
                         .filter(score => score.playerId === player.id && score.gameweek <= gameweek)
                         .reduce((total, score) => total + score.leaguePoints, 0);
                     return {

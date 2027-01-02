@@ -1031,3 +1031,78 @@ main > section > h2 {
     }
 
 }
+
+/* =============================================================
+   GAMEWEEK PUBLICATION REFINEMENTS
+   ============================================================= */
+
+#gameweekPublicationStatus {
+    margin: 0 0 8px;
+    padding: 12px 14px;
+    border-radius: 6px;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+#gameweekPublicationStatus:empty {
+    display: none;
+}
+
+.gameweek-status-published {
+    background-color: #e4f3e7;
+    color: #216e39;
+}
+
+.gameweek-status-pending {
+    background-color: #fff0d5;
+    color: #8a5000;
+}
+
+.gameweek-status-legacy {
+    background-color: #eeeeee;
+    color: #555555;
+}
+
+.gameweek-overall-note,
+.gameweek-captain-note {
+    color: #555555;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    margin: 8px 0 12px;
+}
+
+.gameweek-overall-note[hidden] {
+    display: none;
+}
+
+/* Captain columns remain readable with optional
+   adjustment columns either visible or hidden. */
+
+#gameweekResultsTable th:nth-last-child(3),
+#gameweekResultsTable td:nth-last-child(3),
+#gameweekResultsTable th:nth-last-child(2),
+#gameweekResultsTable td:nth-last-child(2) {
+    min-width: 105px;
+}
+
+@media (max-width: 700px) {
+
+    #gameweekPublicationStatus {
+        padding: 10px 12px;
+        font-size: 0.875rem;
+    }
+
+    #gameweekResultsTable {
+        min-width: 820px;
+    }
+
+    #gameweekResultsTable th:nth-last-child(3),
+    #gameweekResultsTable td:nth-last-child(3),
+    #gameweekResultsTable th:nth-last-child(2),
+    #gameweekResultsTable td:nth-last-child(2) {
+        min-width: 105px;
+        max-width: 180px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}

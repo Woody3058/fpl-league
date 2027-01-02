@@ -1,3 +1,50 @@
+// ===================== RESULTS PUBLICATION ==================
+
+function isGameweekPublished(gameweek) {
+
+    if (!gameweek || gameweek.finished !== true) {
+        return false;
+    }
+
+    if (gameweek.resultsStatus === "legacy") {
+        return true;
+    }
+
+    return (
+        gameweek.resultsStatus === "published" &&
+        gameweek.dataChecked === true
+    );
+
+}
+
+
+function getPublishedScores(gameweeks, scores) {
+
+    const publishedGameweeks = new Set(
+        gameweeks
+            .filter(isGameweekPublished)
+            .map(row => row.gameweek)
+    );
+
+    return scores.filter(
+        score => publishedGameweeks.has(score.gameweek)
+    );
+
+}
+
+
+function getLatestPublishedGameweek(gameweeks) {
+
+    return Math.max(
+        0,
+        ...gameweeks
+            .filter(isGameweekPublished)
+            .map(row => row.gameweek)
+    );
+
+}
+
+
 
 // ===================== COMPETITION RANKING =====================
 
@@ -18,15 +65,8 @@ function getPrizeEligibleScores(players, gameweeks, scores) {
         players.map(player => player.id)
     );
 
-    const completedGameweeks = new Set(
-        gameweeks
-            .filter(gameweek => gameweek.finished === true)
-            .map(gameweek => gameweek.gameweek)
-    );
-
-    return scores.filter(score =>
-        eligiblePlayerIds.has(score.playerId) &&
-        completedGameweeks.has(score.gameweek)
+    return getPublishedScores(gameweeks, scores).filter(
+        score => eligiblePlayerIds.has(score.playerId)
     );
 
 }

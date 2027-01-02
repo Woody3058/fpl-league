@@ -39,10 +39,30 @@ const players = [
 ];
 
 const gameweeks = [
-    { gameweek: 1, finished: true },
-    { gameweek: 2, finished: true },
-    { gameweek: 3, finished: false },
-    { gameweek: 4, finished: true }
+    {
+        gameweek: 1,
+        finished: true,
+        resultsStatus: "legacy",
+        dataChecked: null
+    },
+    {
+        gameweek: 2,
+        finished: true,
+        resultsStatus: "published",
+        dataChecked: true
+    },
+    {
+        gameweek: 3,
+        finished: false,
+        resultsStatus: "pending",
+        dataChecked: null
+    },
+    {
+        gameweek: 4,
+        finished: true,
+        resultsStatus: "published",
+        dataChecked: true
+    }
 ];
 
 function makeScore(playerId, gameweek, options = {}) {
@@ -489,9 +509,122 @@ check("No captain score records", () => {
 });
 
 
+// ===================== PUBLICATION SAFEGUARDS =====================
+
+const publicationGameweeks = [
+    ...gameweeks,
+    {
+        gameweek: 5,
+        finished: true,
+        resultsStatus: "pending",
+        dataChecked: true
+    },
+    {
+        gameweek: 6,
+        finished: true,
+        resultsStatus: "published",
+        dataChecked: false
+    },
+    {
+        gameweek: 7,
+        finished: false,
+        resultsStatus: "published",
+        dataChecked: true
+    },
+    {
+        gameweek: 8,
+        finished: true
+    }
+];
+
+check("Finished legacy results remain prize eligible", () => {
+    const result = getPrizeEligibleScores(
+        players,
+        publicationGameweeks,
+        [makeScore(1, 1)]
+    );
+
+    assert.equal(result.length, 1);
+});
+
+check("Confirmed published results remain prize eligible", () => {
+    const result = getPrizeEligibleScores(
+        players,
+        publicationGameweeks,
+        [makeScore(1, 2)]
+    );
+
+    assert.equal(result.length, 1);
+});
+
+check("Finished pending results are excluded", () => {
+    const result = getPrizeEligibleScores(
+        players,
+        publicationGameweeks,
+        [makeScore(1, 5)]
+    );
+
+    assert.equal(result.length, 0);
+});
+
+check("Incomplete or unknown publication states are excluded", () => {
+    const result = getPrizeEligibleScores(
+        players,
+        publicationGameweeks,
+        [
+            makeScore(1, 6),
+            makeScore(1, 7),
+            makeScore(1, 8)
+        ]
+    );
+
+    assert.equal(result.length, 0);
+});
+
+check("Unpublished scores cannot win highest gameweek prize", () => {
+    const result = calculateHighestGameweekPrize(
+        players,
+        publicationGameweeks,
+        [
+            makeScore(1, 1),
+            ...[3, 5, 6, 7, 8].map(gameweek =>
+                makeScore(2, gameweek, {
+                    grossPoints: 999,
+                    netPoints: 999,
+                    leaguePoints: 999
+                })
+            )
+        ]
+    );
+
+    assert.equal(result.highestPoints, 100);
+    assert.equal(result.winners.length, 1);
+    assert.equal(result.winners[0].playerId, 1);
+});
+
+check("Unpublished captain scores cannot win captain prize", () => {
+    const result = calculateMysteryCaptainPrize(
+        players,
+        publicationGameweeks,
+        [
+            makeScore(1, 2),
+            ...[3, 5, 6, 7, 8].map(gameweek =>
+                makeScore(2, gameweek, {
+                    captainPoints: 300
+                })
+            )
+        ]
+    );
+
+    assert.equal(result.highestPoints, 20);
+    assert.equal(result.winningScores.length, 1);
+    assert.equal(result.winningScores[0].playerId, 1);
+});
+
+
 // ===================== FINAL RESULT ==========================
 
 console.log("\n" + "=".repeat(60));
 console.log("PRIZE CALCULATION REGRESSION COMPLETE");
-console.log(`Checks passed: ${passed}/23`);
+console.log(`Checks passed: ${passed}/29`);
 console.log("=".repeat(60));

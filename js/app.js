@@ -9,7 +9,14 @@ async function startup() {
         await loadSeasonData();
 
         document.getElementById("seasonTitle").textContent = `${appData.season.name} — Gameweek ${appData.season.currentGameweek}`;
-        document.getElementById("overallLeagueGameweek").textContent = `Gameweek ${appData.season.currentGameweek}`;
+        const latestPublishedGameweek = getLatestPublishedGameweek(
+            appData.gameweeks
+        );
+
+        document.getElementById("overallLeagueGameweek").textContent =
+            latestPublishedGameweek > 0
+                ? `Gameweek ${latestPublishedGameweek}`
+                : "Awaiting results";
 
         console.log("Gameweek = ", appData.season.currentGameweek);
 
@@ -45,7 +52,12 @@ function renderSeasonPrizeLeaders(competition) {
 
     if (overallLeaderElement && overallDetailsElement) {
 
-        const playerTotals = appData.players.map(player => {const total = appData.scores
+        const publishedScores = getPublishedScores(
+            appData.gameweeks,
+            appData.scores
+        );
+
+        const playerTotals = appData.players.map(player => {const total = publishedScores
                                 .filter(score => score.playerId === player.id)
                                 .reduce((sum, score) => sum + score.leaguePoints, 0);
                             return {
@@ -82,9 +94,9 @@ function renderSeasonPrizeLeaders(competition) {
     const periodDetailsElement = document.getElementById("periodPrizeDetails");
 
     if (periodLeaderElement && periodDetailsElement) {
-        const currentPeriod = competition.periods.find(period =>
-                    appData.season.currentGameweek >= period.startGameweek &&
-                    appData.season.currentGameweek <= period.endGameweek);
+        const currentPeriod = competition.periods.find(
+            period => period.status === "current"
+        );
 
         if (!currentPeriod) {
             periodLeaderElement.textContent = "—";
@@ -338,13 +350,19 @@ function renderOverallLeague() {
 
 }
 
-function getOverallLeague(players, scores) {
+function getOverallLeague(
+    players,
+    scores,
+    gameweeks = appData.gameweeks
+) {
 
     console.log("app.js: getOverallLeague Called");
 
+    const publishedScores = getPublishedScores(gameweeks, scores);
+
     const league = players.map(player => {
 
-        const totals = scores
+        const totals = publishedScores
             .filter(score => score.playerId === player.id)
             .reduce((totals, score) => {
 
@@ -644,15 +662,7 @@ function renderCompetition(competition) {
     `;
 
     competition.periods.forEach(period => {
-            let status = "future";
-
-            if (appData.season.currentGameweek > period.endGameweek) {
-                status = "completed";
-            }
-            else if (
-                appData.season.currentGameweek >= period.startGameweek) {
-                status = "current";
-            }
+            const status = period.status;
 
             let statusText = "Future";
 
@@ -695,10 +705,9 @@ function renderCompetition(competition) {
     // FIND CURRENT PERIOD
     // ==========================================
 
-    const currentPeriodIndex = competition.periods.findIndex(period =>
-                appData.season.currentGameweek >= period.startGameweek &&
-                appData.season.currentGameweek <= period.endGameweek
-            );
+    const currentPeriodIndex = competition.periods.findIndex(
+        period => period.status === "current"
+    );
 
     // ==========================================
     // BUILD PLAYER DATA
@@ -800,14 +809,7 @@ function renderCompetition(competition) {
             player.periods.forEach((periodPlayer, periodIndex) => {
                     const period = competition.periods[periodIndex];
 
-                    let periodStatus = "future";
-
-                    if (appData.season.currentGameweek > period.endGameweek) {
-                        periodStatus = "completed";
-                    }
-                    else if (appData.season.currentGameweek >= period.startGameweek) {
-                        periodStatus = "current";
-                    }
+                    const periodStatus = period.status;
 
                     // ==================================
                     // NO DATA
@@ -885,9 +887,22 @@ function loadPeriodCompetition() {
     };
 }
 
-function calculatePeriodCompetition(season, players, scores) {
+function calculatePeriodCompetition(
+    season,
+    players,
+    scores,
+    gameweeks = appData.gameweeks
+) {
 
     console.log("app.js: calculatePeriodCompetition Called");
+
+    scores = getPublishedScores(gameweeks, scores);
+
+    const publishedGameweeks = new Set(
+        gameweeks
+            .filter(isGameweekPublished)
+            .map(gameweek => gameweek.gameweek)
+    );
 
     // ==========================================
     // BUILD PERIODS
@@ -972,7 +987,24 @@ function calculatePeriodCompetition(season, players, scores) {
             // HAS THE PERIOD FINISHED?
             // ==========================================
 
-            const periodCompleted = season.currentGameweek > period.endGameweek;
+            let periodCompleted = true;
+
+            for (
+                let gw = period.startGameweek;
+                gw <= period.endGameweek;
+                gw++
+            ) {
+                if (!publishedGameweeks.has(gw)) {
+                    periodCompleted = false;
+                    break;
+                }
+            }
+
+            const status = periodCompleted
+                ? "completed"
+                : season.currentGameweek >= period.startGameweek
+                    ? "current"
+                    : "future";
 
             // ==========================================
             // FIND WINNER(S)
@@ -1003,6 +1035,7 @@ function calculatePeriodCompetition(season, players, scores) {
                     period.startGameweek,
                 endGameweek:
                     period.endGameweek,
+                status,
                 players:
                     periodPlayers
             };

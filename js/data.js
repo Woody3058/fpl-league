@@ -3,6 +3,7 @@ const appData = {
     season: null,
     players: [],
     gameweeks: [],
+    selections: [],
     scores: [],
     competitionPeriods: [],
     chips: [],
@@ -24,6 +25,7 @@ async function loadSeasonData() {
     const season = mapSeason(data.season);
     const players = mapSeasonPlayers(data.players);
     const gameweeks = mapSeasonGameweeks(data.gameweeks);
+    const selections = mapGameweekSelections(data.selections);
     const scores = mapSeasonScores(data.scores);
     const competitionPeriods = mapCompetitionPeriods(data.periods);
     const chips = mapPlayerChips(data.chips);
@@ -35,6 +37,7 @@ async function loadSeasonData() {
         season,
         players,
         gameweeks,
+        selections,
         scores,
         competitionPeriods,
         chips,
@@ -163,12 +166,98 @@ function mapSeasonPlayers(data) {
 
 function mapSeasonGameweeks(data) {
 
-    return data.map(row => ({
-        id: row.id,
-        seasonId: row.season_id,
-        gameweek: row.gameweek,
-        finished: row.finished === true
-    }));
+    if (!Array.isArray(data)) {
+        throw new Error("Invalid season gameweek data");
+    }
+
+    const validStatuses = new Set([
+        "pending",
+        "legacy",
+        "published"
+    ]);
+
+    return data.map(row => {
+
+        if (!validStatuses.has(row.results_status)) {
+            throw new Error(
+                `Invalid publication status for GW${row.gameweek}`
+            );
+        }
+
+        return {
+            id: row.id,
+            seasonId: row.season_id,
+            gameweek: row.gameweek,
+            finished: row.finished === true,
+            dataChecked: row.data_checked ?? null,
+            resultsStatus: row.results_status,
+            selectionsLastImportedAt:
+                row.selections_last_imported_at ?? null,
+            resultsLastImportedAt:
+                row.results_last_imported_at ?? null
+        };
+
+    });
+
+}
+
+
+function mapGameweekSelections(data) {
+
+    if (!Array.isArray(data)) {
+        throw new Error("Invalid gameweek selections data");
+    }
+
+    const seen = new Set();
+
+    return data.map(row => {
+
+        const requiredIds = [
+            row.season_id,
+            row.player_id,
+            row.gameweek,
+            row.captain_element_id,
+            row.vice_captain_element_id
+        ];
+
+        if (
+            requiredIds.some(
+                value => !Number.isInteger(value) || value < 1
+            ) ||
+            typeof row.captain_name !== "string" ||
+            !row.captain_name.trim() ||
+            typeof row.vice_captain_name !== "string" ||
+            !row.vice_captain_name.trim()
+        ) {
+            throw new Error(
+                `Invalid selections for player ${row.player_id}, ` +
+                `GW${row.gameweek}`
+            );
+        }
+
+        const key =
+            `${row.season_id}:${row.player_id}:${row.gameweek}`;
+
+        if (seen.has(key)) {
+            throw new Error(
+                `Duplicate gameweek selections: ${key}`
+            );
+        }
+
+        seen.add(key);
+
+        return {
+            seasonId: row.season_id,
+            playerId: row.player_id,
+            gameweek: row.gameweek,
+            captainElementId: row.captain_element_id,
+            captainName: row.captain_name,
+            viceCaptainElementId: row.vice_captain_element_id,
+            viceCaptainName: row.vice_captain_name,
+            importedAt: row.imported_at
+        };
+
+    });
 
 }
 
